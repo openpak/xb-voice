@@ -14,8 +14,8 @@ github.com/openpak/account-api v0.1.0 h1:83UeVpCHYG/UWGnu/13wS5AeAgA7uLS1b2vcZAj
 github.com/openpak/account-api v0.1.0/go.mod h1:FV6mvgh6tftq77GQs2WJlSk4QhG/f+ggL7MU3zeEwtM=
 github.com/openpak/voice v0.1.2-0.20261026000039-a8ee1f44e3fe h1:bMWyaPtt8AN5wIY5erwTOtVC9D79uSHIYbYv02yrYQI=
 github.com/openpak/voice v0.1.2-0.20261026000039-a8ee1f44e3fe/go.mod h1:MUBYG1qnPITlbByhh61Fu1d6zm54w8UA5M3gqJ2WSek=
-github.com/openpak/xb-common v0.1.0 h1:XAc03kQTqekRaXPnW7hvIpj41YFBxNimzKIue6V/hQM=
-github.com/openpak/xb-common v0.1.0/go.mod h1:nNc1IpEswj2NzH6rbQw32wwiV8/tkTVHTMOow+f52WA=
+github.com/openpak/xb-common v0.2.0 h1:nInbuCtdbYV2iVrwkkegIQvLrHDwhkN7vPdTz90pP2U=
+github.com/openpak/xb-common v0.2.0/go.mod h1:nNc1IpEswj2NzH6rbQw32wwiV8/tkTVHTMOow+f52WA=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/otel v1.44.0 h1:JjwHmHpA4iZ3wBxluu2fbbE7j4kqlE8jXyAyPXH7HqU=

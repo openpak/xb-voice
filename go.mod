@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/openpak/voice v0.1.2-0.20261026000039-a8ee1f44e3fe
-	github.com/openpak/xb-common v0.1.0
+	github.com/openpak/xb-common v0.2.0
 	google.golang.org/grpc v1.83.2
 )
 

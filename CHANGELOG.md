@@ -1,5 +1,9 @@
 # Changelog — xb-voice
 
+## v0.2.2 — 2026-12-14
+
+- Handle termination during service restarts. Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.
+
 ## v0.2.0 — 2026-11-02
 
 - Title matchmaking on service 6: every title other than the dashboard gets its own

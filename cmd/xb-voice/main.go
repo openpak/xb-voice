@@ -117,12 +117,8 @@ func run() error {
 	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, ClientCAs: clientCA,
 		ClientAuth: tls.RequireAndVerifyClientCert, MinVersion: tls.VersionTLS13})), grpc.MaxRecvMsgSize(256<<10))
 	xbfeature.Register(g, xbfeature.LogHTTP(srv))
-	go func() {
-		if err := g.Serve(lis); err != nil {
-			log.Printf("feature server: %v", err)
-			stop()
-		}
-	}()
+	errs := make(chan error, 2)
+	go func() { errs <- g.Serve(lis) }()
 
 	// Health on loopback only (the container's own probe).
 	hs := &http.Server{Addr: required("XB_LISTEN_ADDR"), ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,14 +128,15 @@ func run() error {
 		}
 		http.NotFound(w, r)
 	})}
-	go func() {
-		if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Printf("health: %v", err)
-		}
-	}()
-	<-ctx.Done()
-	g.GracefulStop()
-	sd, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return hs.Shutdown(sd)
+	log.Printf("listening: grpc=%s http=%s", lis.Addr(), hs.Addr)
+	go func() { errs <- hs.ListenAndServe() }()
+	select {
+	case err := <-errs:
+		return err
+	case <-ctx.Done():
+	}
+	stop()
+
+	drain(6*time.Second, g, hs)
+	return nil
 }

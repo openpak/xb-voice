@@ -3,7 +3,7 @@
 # Private module access: github.com/openpak/xb-common is a private repo, so the build
 # needs a netrc build secret (CI writes one from GITHUB_TOKEN; locally use your own):
 #   podman build --secret id=netrc,src=$HOME/.netrc -t ghcr.io/openpak/xb-voice:dev .
-ARG GO_IMAGE=docker.io/library/golang:1.26-bookworm
+ARG GO_IMAGE=docker.io/library/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS TARGETARCH
 ENV GOPRIVATE=github.com/openpak/* GONOSUMDB=github.com/openpak/* GOFLAGS=-buildvcs=false

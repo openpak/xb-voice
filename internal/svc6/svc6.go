@@ -81,6 +81,7 @@ type record struct {
 	hostXUID  uint64
 	title     uint32
 	addr      xmatch.Addr
+	natType   uint8
 	pub, priv [2]uint32 // open, filled
 	attrs     []xmatch.Attribute
 	created   time.Time
@@ -276,11 +277,12 @@ func (s *Server) handle(ctx context.Context, info xbfeature.Info, req *http.Requ
 		out  []byte
 		err  error
 	)
+	nat := natFromHeader(req.Header)
 	switch path {
 	case pathHost:
-		code, out, err = s.host(ctx, info, body)
+		code, out, err = s.host(ctx, info, nat, body)
 	case pathClient:
-		code, out, err = s.client(ctx, info, body)
+		code, out, err = s.client(ctx, info, nat, body)
 	default:
 		code, out, err = s.remove(ctx, info, body)
 	}
@@ -343,7 +345,7 @@ func isCreateFlags(id xmatch.ID) bool {
 	return low == 0 && id == xmatch.ID{}
 }
 
-func (s *Server) host(ctx context.Context, info xbfeature.Info, body []byte) (int, []byte, error) {
+func (s *Server) host(ctx context.Context, info xbfeature.Info, nat uint8, body []byte) (int, []byte, error) {
 	s.debug(info, pathHost, body)
 	ses, err := xmatch.DecodeSession(body)
 	if err != nil {
@@ -354,11 +356,11 @@ func (s *Server) host(ctx context.Context, info xbfeature.Info, body []byte) (in
 	}
 	if ses.SessionID.IsZero() || (isCreateFlags(ses.SessionID) && !s.known(ses.SessionID)) {
 		if ses.TitleID != DashboardTitle {
-			return s.titleCreate(info, ses)
+			return s.titleCreate(info, nat, ses)
 		}
-		return s.create(ctx, info, ses)
+		return s.create(ctx, info, nat, ses)
 	}
-	return s.update(ctx, info, ses)
+	return s.update(ctx, info, nat, ses)
 }
 
 func (s *Server) known(id xmatch.ID) bool {
@@ -368,7 +370,7 @@ func (s *Server) known(id xmatch.ID) bool {
 	return s.byID[id] != nil
 }
 
-func (s *Server) create(ctx context.Context, info xbfeature.Info, ses xmatch.Session) (int, []byte, error) {
+func (s *Server) create(ctx context.Context, info xbfeature.Info, nat uint8, ses xmatch.Session) (int, []byte, error) {
 	// A host starting a new chat while an old one is registered replaces it.
 	s.mu.Lock()
 	s.init()
@@ -393,7 +395,7 @@ func (s *Server) create(ctx context.Context, info xbfeature.Info, ses xmatch.Ses
 	}
 	now := s.now()
 	r := &record{id: id, key: key, coreID: resp.GetSession().GetId(), host: info.CoreAccountID, hostXUID: info.XUID,
-		title: ses.TitleID, addr: ses.Host, pub: [2]uint32{ses.PublicOpen, ses.PublicFilled}, priv: [2]uint32{ses.PrivateOpen, ses.PrivateFilled},
+		title: ses.TitleID, addr: ses.Host, natType: normalizeNAT(nat), pub: [2]uint32{ses.PublicOpen, ses.PublicFilled}, priv: [2]uint32{ses.PrivateOpen, ses.PrivateFilled},
 		attrs: ses.Attributes, created: now, touched: now, members: map[string]time.Time{}}
 	s.mu.Lock()
 	s.byID[id] = r
@@ -403,7 +405,7 @@ func (s *Server) create(ctx context.Context, info xbfeature.Info, ses xmatch.Ses
 	return 200, xmatch.Info{SessionID: id, Key: key}.Encode(), nil
 }
 
-func (s *Server) update(ctx context.Context, info xbfeature.Info, ses xmatch.Session) (int, []byte, error) {
+func (s *Server) update(ctx context.Context, info xbfeature.Info, nat uint8, ses xmatch.Session) (int, []byte, error) {
 	s.mu.Lock()
 	s.init()
 	r := s.byID[ses.SessionID]
@@ -420,6 +422,9 @@ func (s *Server) update(ctx context.Context, info xbfeature.Info, ses xmatch.Ses
 		return 409, nil, errors.New("the host address of a session cannot change")
 	}
 	r.pub, r.priv, r.attrs = [2]uint32{ses.PublicOpen, ses.PublicFilled}, [2]uint32{ses.PrivateOpen, ses.PrivateFilled}, ses.Attributes
+	if nat != NATUnknown {
+		r.natType = normalizeNAT(nat)
+	}
 	r.touched = s.now()
 	coreID, key, id := r.coreID, r.key, r.id
 	s.mu.Unlock()
@@ -433,7 +438,7 @@ func (s *Server) update(ctx context.Context, info xbfeature.Info, ses xmatch.Ses
 	return 200, xmatch.Info{SessionID: id, Key: key}.Encode(), nil
 }
 
-func (s *Server) client(ctx context.Context, info xbfeature.Info, body []byte) (int, []byte, error) {
+func (s *Server) client(ctx context.Context, info xbfeature.Info, clientNAT uint8, body []byte) (int, []byte, error) {
 	s.debug(info, pathClient, body)
 	q, err := xmatch.DecodeSearch(body)
 	if err != nil {
@@ -443,7 +448,7 @@ func (s *Server) client(ctx context.Context, info xbfeature.Info, body []byte) (
 		return 501, nil, fmt.Errorf("search for title %08x does not match the connection's title %08x", q.TitleID, info.TitleID)
 	}
 	if q.TitleID != DashboardTitle {
-		return s.titleSearch(q)
+		return s.titleSearch(info, q, clientNAT)
 	}
 	id, ok := q.FindID()
 	if !ok {
@@ -465,6 +470,10 @@ func (s *Server) client(ctx context.Context, info xbfeature.Info, body []byte) (
 
 	lease := uint32(s.joinLease() / time.Second)
 	if snap.host != info.CoreAccountID {
+		if !natCompatible(snap.natType, clientNAT, sameLAN(snap.addr, q.Client)) {
+			log.Printf("svc6: lookup refused for gen=%d: incompatible NAT", info.Generation)
+			return 200, empty, nil
+		}
 		_, err = s.Voice.JoinSession(ctx, &voicev1.JoinSessionRequest{SessionId: snap.coreID, AccountId: info.CoreAccountID,
 			Transport: voicev1.Transport_TRANSPORT_NATIVE_PEER, LeaseSeconds: lease})
 		switch status.Code(err) {

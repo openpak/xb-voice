@@ -37,7 +37,7 @@ type titleHost struct {
 	title uint32
 }
 
-func (s *Server) titleCreate(info xbfeature.Info, ses xmatch.Session) (int, []byte, error) {
+func (s *Server) titleCreate(info xbfeature.Info, nat uint8, ses xmatch.Session) (int, []byte, error) {
 	var key xmatch.Key
 	if _, err := rand.Read(key[:]); err != nil {
 		return 500, nil, err
@@ -54,7 +54,7 @@ func (s *Server) titleCreate(info xbfeature.Info, ses xmatch.Session) (int, []by
 	if len(s.byID) >= maxTitleSessions {
 		return 503, nil, errors.New("too many sessions")
 	}
-	r := &record{id: id, key: key, host: info.CoreAccountID, hostXUID: info.XUID, title: ses.TitleID, addr: ses.Host,
+	r := &record{id: id, key: key, host: info.CoreAccountID, hostXUID: info.XUID, title: ses.TitleID, addr: ses.Host, natType: normalizeNAT(nat),
 		pub: [2]uint32{ses.PublicOpen, ses.PublicFilled}, priv: [2]uint32{ses.PrivateOpen, ses.PrivateFilled},
 		attrs: ses.Attributes, created: now, touched: now}
 	s.byID[id] = r
@@ -63,17 +63,20 @@ func (s *Server) titleCreate(info xbfeature.Info, ses xmatch.Session) (int, []by
 	return 200, xmatch.Info{SessionID: id, Key: key}.Encode(), nil
 }
 
-func (s *Server) titleSearch(q xmatch.Search) (int, []byte, error) {
+func (s *Server) titleSearch(info xbfeature.Info, q xmatch.Search, clientNAT uint8) (int, []byte, error) {
 	var out []*record
 	s.mu.Lock()
 	s.init()
 	if id, ok := q.FindID(); ok {
 		if r := s.byID[id]; r != nil && r.title == q.TitleID {
-			out = append(out, r)
+			if r.host == info.CoreAccountID || natCompatible(r.natType, clientNAT, sameLAN(r.addr, q.Client)) {
+				out = append(out, r)
+			}
 		}
 	} else {
 		for _, r := range s.byID {
-			if r.title == q.TitleID && matches(r, q) {
+			if r.title == q.TitleID && r.host != info.CoreAccountID && matches(r, q) &&
+				natCompatible(r.natType, clientNAT, sameLAN(r.addr, q.Client)) {
 				out = append(out, r)
 			}
 		}

@@ -1,5 +1,10 @@
 # Changelog — xb-voice
 
+## v0.2.3 — 2026-12-15
+
+- Filter out the caller's own hosted session during `titleSearch` matchmaking queries so a host does not match itself.
+- Store reported `XONLINE_NAT_*` metadata on sessions and enforce peer-to-peer NAT compatibility (`strict x strict` and `strict x moderate` refused across distinct networks, with a same-LAN exception and fail-open behavior when NAT is unknown).
+
 ## v0.2.2 — 2026-12-14
 
 - Handle termination during service restarts. Allow active requests up to six seconds to finish. Long-lived connections can close at the deadline.

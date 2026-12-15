@@ -209,3 +209,112 @@ func TestTitleRecreateReplacesAndDashboardUntouched(t *testing.T) {
 		t.Fatalf("dashboard: sessions=%d calls=%v", s.Sessions(), fv.calls)
 	}
 }
+
+func makeAddr(lan, pub [4]byte) xmatch.Addr {
+	var a xmatch.Addr
+	copy(a[0:4], lan[:])
+	copy(a[4:8], pub[:])
+	return a
+}
+
+func hostWithNAT(t *testing.T, s *Server, who xbfeature.Info, nat string, ses xmatch.Session) xmatch.Info {
+	t.Helper()
+	var hdrs []string
+	if nat != "" {
+		hdrs = append(hdrs, "nat="+nat)
+	}
+	code, body := post(t, s, who, "/xmatch/xmatchhost.srf", ses.Encode(), hdrs...)
+	if code != 200 {
+		t.Fatalf("host: %d", code)
+	}
+	i, err := xmatch.DecodeInfo(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return i
+}
+
+func searchWithNAT(t *testing.T, s *Server, who xbfeature.Info, nat string, q xmatch.Search) []xmatch.Result {
+	t.Helper()
+	var hdrs []string
+	if nat != "" {
+		hdrs = append(hdrs, "nat="+nat)
+	}
+	code, body := post(t, s, who, "/xmatch/xmatchclient.srf", q.Encode(), hdrs...)
+	if code != 200 {
+		t.Fatalf("search: %d", code)
+	}
+	r, err := xmatch.DecodeResults(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestTitleSearchExcludesSelfSession(t *testing.T) {
+	s, _ := newServer()
+	alice, bob := inTitle("alice", 0xA, titleA), inTitle("bob", 0xB, titleA)
+	ia := host(t, s, alice, xmatch.Session{TitleID: titleA, Host: hostAddr(), PublicOpen: 4})
+
+	// Host searching matchmaking must not see its own session.
+	if r := search(t, s, alice, xmatch.Search{TitleID: titleA, ProcedureIndex: 1, NumUsers: 1}); len(r) != 0 {
+		t.Fatalf("self-session returned in titleSearch: %+v", r)
+	}
+	// Another console searching matchmaking still sees it.
+	if r := search(t, s, bob, xmatch.Search{TitleID: titleA, ProcedureIndex: 1, NumUsers: 1}); len(r) != 1 || r[0].SessionID != ia.SessionID {
+		t.Fatalf("other console search: %+v", r)
+	}
+}
+
+func TestTitleSearchNATCompatibilityAndSameLAN(t *testing.T) {
+	s, _ := newServer()
+	hostA := makeAddr([4]byte{192, 168, 1, 10}, [4]byte{203, 0, 113, 10})
+	remoteClient := makeAddr([4]byte{192, 168, 1, 20}, [4]byte{198, 51, 100, 20})
+	sameLanClient := makeAddr([4]byte{192, 168, 1, 30}, [4]byte{203, 0, 113, 10})
+	cgnatClient := makeAddr([4]byte{192, 168, 2, 30}, [4]byte{203, 0, 113, 10})
+
+	strictHost := inTitle("strict-host", 0x10, titleA)
+	ia := hostWithNAT(t, s, strictHost, "3", xmatch.Session{TitleID: titleA, Host: hostA, PublicOpen: 4})
+
+	// Open and Unknown clients can match a Strict host.
+	if r := searchWithNAT(t, s, inTitle("open", 0x11, titleA), "1", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 1 {
+		t.Fatalf("open x strict want 1, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s, inTitle("unk", 0x12, titleA), "", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 1 {
+		t.Fatalf("unknown x strict want 1, got %d", len(r))
+	}
+	// Remote Moderate and Strict clients are refused against Strict host (both search and find-by-id).
+	if r := searchWithNAT(t, s, inTitle("mod", 0x13, titleA), "2", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 0 {
+		t.Fatalf("moderate x strict want 0, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s, inTitle("strict2", 0x14, titleA), "3", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 0 {
+		t.Fatalf("strict x strict want 0, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s, inTitle("strict2", 0x14, titleA), "3", xmatch.FindRequest(titleA, remoteClient, ia.SessionID)); len(r) != 0 {
+		t.Fatalf("strict x strict find-by-id remote want 0, got %d", len(r))
+	}
+	// Same-LAN exception allows Strict x Strict and Moderate x Strict.
+	if r := searchWithNAT(t, s, inTitle("strictlan", 0x15, titleA), "3", xmatch.Search{TitleID: titleA, Client: sameLanClient, NumUsers: 1}); len(r) != 1 {
+		t.Fatalf("strict x strict same-LAN want 1, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s, inTitle("modlan", 0x16, titleA), "2", xmatch.Search{TitleID: titleA, Client: sameLanClient, NumUsers: 1}); len(r) != 1 {
+		t.Fatalf("moderate x strict same-LAN want 1, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s, inTitle("strictlan", 0x15, titleA), "3", xmatch.FindRequest(titleA, sameLanClient, ia.SessionID)); len(r) != 1 {
+		t.Fatalf("strict x strict find-by-id same-LAN want 1, got %d", len(r))
+	}
+	// Shared public IP with different local /24 (CGNAT) is still refused.
+	if r := searchWithNAT(t, s, inTitle("cgnat", 0x17, titleA), "3", xmatch.Search{TitleID: titleA, Client: cgnatClient, NumUsers: 1}); len(r) != 0 {
+		t.Fatalf("strict x strict CGNAT want 0, got %d", len(r))
+	}
+
+	// Moderate host: Moderate x Moderate allowed, Strict x Moderate refused.
+	s2, _ := newServer()
+	hostWithNAT(t, s2, inTitle("mod-host", 0x20, titleA), "moderate", xmatch.Session{TitleID: titleA, Host: hostA, PublicOpen: 4})
+	if r := searchWithNAT(t, s2, inTitle("mod2", 0x21, titleA), "moderate", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 1 {
+		t.Fatalf("moderate x moderate want 1, got %d", len(r))
+	}
+	if r := searchWithNAT(t, s2, inTitle("strict", 0x22, titleA), "strict", xmatch.Search{TitleID: titleA, Client: remoteClient, NumUsers: 1}); len(r) != 0 {
+		t.Fatalf("strict x moderate remote want 0, got %d", len(r))
+	}
+}

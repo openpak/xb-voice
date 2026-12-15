@@ -123,16 +123,26 @@ func post(t *testing.T, s *Server, info xbfeature.Info, path string, body []byte
 	t.Helper()
 	ct := xmatch.ContentType
 	method := "POST"
+	extra := ""
 	for _, h := range hdr {
-		switch h[:2] {
-		case "ct":
+		switch {
+		case len(h) >= 3 && h[:3] == "ct=":
 			ct = h[3:]
-		case "me":
+		case len(h) >= 3 && h[:3] == "me=":
 			method = h[3:]
+		case len(h) >= 4 && h[:4] == "nat=":
+			extra += NATTypeHeader + ": " + h[4:] + "\r\n"
+		default:
+			switch h[:2] {
+			case "ct":
+				ct = h[3:]
+			case "me":
+				method = h[3:]
+			}
 		}
 	}
 	p := &pipe{in: make(chan []byte, 1)}
-	p.in <- []byte(fmt.Sprintf("%s %s HTTP/1.0\r\nUser-Agent: 1/1.0\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", method, path, ct, len(body)))
+	p.in <- []byte(fmt.Sprintf("%s %s HTTP/1.0\r\nUser-Agent: 1/1.0\r\n%sContent-Type: %s\r\nContent-Length: %d\r\n\r\n", method, path, extra, ct, len(body)))
 	// Deliver in two chunks like the SG does.
 	go func() { p.in <- body; close(p.in) }()
 	if len(body) == 0 {
